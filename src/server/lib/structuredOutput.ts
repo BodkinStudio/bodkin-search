@@ -1,4 +1,5 @@
-import { NoObjectGeneratedError } from "ai";
+import type { LanguageModelV3 } from "@openrouter/ai-sdk-provider";
+import { NoObjectGeneratedError, wrapLanguageModel } from "ai";
 
 const INVALID_OUTPUT_RETRIES = 2;
 
@@ -24,4 +25,26 @@ export async function retryInvalidOutput<T>(
         throw error;
     }
   }
+}
+
+/**
+ * Wraps a model so every provider response reports its usage, including
+ * attempts that retryInvalidOutput discards and calls that end in an error.
+ * Metering only the final result would leave those unbilled.
+ */
+export function reportEveryResponse(
+  model: LanguageModelV3,
+  onUsage: (providerMetadata: unknown) => Promise<void>,
+) {
+  return wrapLanguageModel({
+    model,
+    middleware: {
+      specificationVersion: "v3",
+      wrapGenerate: async ({ doGenerate }) => {
+        const result = await doGenerate();
+        await onUsage(result.providerMetadata);
+        return result;
+      },
+    },
+  });
 }

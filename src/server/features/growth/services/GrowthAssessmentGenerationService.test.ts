@@ -1,5 +1,6 @@
 /* eslint-disable max-lines, max-lines-per-function -- generation scenarios cover the evidence boundary end to end */
 import { afterEach, describe, expect, it, vi } from "vitest";
+import type * as Ai from "ai";
 import type { z } from "zod";
 import type { AppError } from "@/server/lib/errors";
 import { saveGrowthAssessmentSchema } from "@/types/schemas/growth-assessments";
@@ -8,11 +9,27 @@ vi.mock("@/server/billing/subscription", () => ({
   assertUsageCreditsAvailable: vi.fn(),
   trackUsageCreditSpend: vi.fn(),
 }));
-const provider = vi.hoisted(() => ({
-  model: { modelId: "provider/priority-test" },
-  result: null as unknown,
-  validate: false,
-}));
+const provider = vi.hoisted(() => {
+  const state = {
+    result: null as unknown,
+    validate: false,
+    // Enough of a LanguageModelV3 for the real wrapLanguageModel; each call
+    // answers with the configured result's usage, like a provider response.
+    model: {
+      specificationVersion: "v3",
+      provider: "test",
+      modelId: "provider/priority-test",
+      supportedUrls: {},
+      doGenerate: async () => ({
+        providerMetadata:
+          typeof state.result === "object" && state.result !== null
+            ? (state.result as { providerMetadata?: unknown }).providerMetadata
+            : undefined,
+      }),
+    },
+  };
+  return state;
+});
 const briefWriter = vi.hoisted(() =>
   vi.fn(async (_input: unknown) => ({
     object: {
@@ -31,18 +48,28 @@ const briefWriter = vi.hoisted(() =>
 vi.mock("./GrowthAssessmentBriefWriter", () => ({
   writeGrowthAssessmentBrief: briefWriter,
 }));
-vi.mock("ai", () => ({
-  generateObject: vi.fn(async ({ schema }: { schema: z.ZodType }) => {
-    if (!provider.validate) return provider.result;
-    if (
-      typeof provider.result !== "object" ||
-      provider.result === null ||
-      !("object" in provider.result)
-    )
-      throw new Error("Provider result must include an object");
-    const result = provider.result;
-    return { ...result, object: schema.parse(result.object) };
-  }),
+vi.mock("ai", async (importOriginal) => ({
+  ...(await importOriginal<typeof Ai>()),
+  generateObject: vi.fn(
+    async ({
+      model,
+      schema,
+    }: {
+      model: { doGenerate: (options: object) => Promise<unknown> };
+      schema: z.ZodType;
+    }) => {
+      await model.doGenerate({});
+      if (!provider.validate) return provider.result;
+      if (
+        typeof provider.result !== "object" ||
+        provider.result === null ||
+        !("object" in provider.result)
+      )
+        throw new Error("Provider result must include an object");
+      const result = provider.result;
+      return { ...result, object: schema.parse(result.object) };
+    },
+  ),
 }));
 vi.mock("@/server/lib/openrouter", () => ({
   getChatAgentModel: vi.fn(async () => provider.model),
@@ -439,7 +466,11 @@ describe("GrowthAssessmentGenerationService", () => {
     );
 
     expect(generateObject).toHaveBeenCalledWith(
-      expect.objectContaining({ model: provider.model }),
+      expect.objectContaining({
+        model: expect.objectContaining({
+          modelId: provider.model.modelId,
+        }) as unknown,
+      }),
     );
     expect(briefWriter).toHaveBeenCalledWith(
       expect.objectContaining({
@@ -450,6 +481,7 @@ describe("GrowthAssessmentGenerationService", () => {
           }),
         ],
       }),
+      expect.any(Function),
     );
     const briefInput = briefWriter.mock.calls.at(-1)?.[0];
     expect(JSON.stringify(briefInput)).not.toContain(

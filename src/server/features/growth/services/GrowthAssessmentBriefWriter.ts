@@ -1,7 +1,10 @@
 import { generateObject } from "ai";
 import { z } from "zod";
 import { getChatAgentModel } from "@/server/lib/openrouter";
-import { retryInvalidOutput } from "@/server/lib/structuredOutput";
+import {
+  reportEveryResponse,
+  retryInvalidOutput,
+} from "@/server/lib/structuredOutput";
 
 const sentence = z.string().trim().min(12).max(600);
 const growthAssessmentBriefSchema = z.strictObject({
@@ -14,14 +17,17 @@ const growthAssessmentBriefSchema = z.strictObject({
 });
 
 /** Write about the selected evidence only; competing topics never enter this call. */
-export async function writeGrowthAssessmentBrief(input: {
-  subject: string;
-  kind: string;
-  objective: string;
-  audience: string;
-  evidence: { fact: string; date: string; scope: string; pageUrl?: string }[];
-}) {
-  const model = await getChatAgentModel();
+export async function writeGrowthAssessmentBrief(
+  input: {
+    subject: string;
+    kind: string;
+    objective: string;
+    audience: string;
+    evidence: { fact: string; date: string; scope: string; pageUrl?: string }[];
+  },
+  onUsage: (providerMetadata: unknown) => Promise<void>,
+) {
+  const model = reportEveryResponse(await getChatAgentModel(), onUsage);
   return retryInvalidOutput(60_000, (abortSignal) =>
     generateObject({
       model,
