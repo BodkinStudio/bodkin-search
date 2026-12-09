@@ -206,13 +206,16 @@ async function scrapePage(url: string): Promise<ScrapedPage | null> {
     return null;
   }
   const links = extractSameSiteLinks(html, fetched.resolvedUrl);
-  return {
+  // Extracted titles and sliced text can be V8 slices that keep the whole
+  // source HTML alive. Detach them before pages pile up in results or chat
+  // transcripts (upstream #593).
+  return structuredClone({
     url,
     resolvedUrl: fetched.resolvedUrl,
     title: extractTitle(html),
     text,
     ...(links.length ? { links } : {}),
-  };
+  });
 }
 
 /**
@@ -279,5 +282,13 @@ export async function readSite(
   if (discovered.blocked) {
     return { pages: [], blocked: true };
   }
-  return readPages(discovered.urls, maxPages);
+  const site = await readPages(discovered.urls, maxPages);
+  const root = new URL(discovered.urls[0]);
+  if (!site.blocked || root.hostname.startsWith("www.")) return site;
+  // Some sites only serve their www host (for example the bare domain has no
+  // TLS certificate), so retry there before giving up (upstream #907).
+  root.hostname = `www.${root.hostname}`;
+  // The setter ignores invalid hosts, so IP literals keep their original host.
+  if (!root.hostname.startsWith("www.")) return site;
+  return readSite(root.toString(), maxPages);
 }
