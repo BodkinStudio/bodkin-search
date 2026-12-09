@@ -35,8 +35,10 @@ export function SamConversation({
   // session id. The WebSocket is authorized in the Worker (src/server.ts) before
   // it reaches the DO; billing gates come back as normal assistant messages.
   const agent = useAgent({ agent: "sam-chat", name: sessionId });
+  // SAM streams dense tool-input deltas; unthrottled, each chunk re-renders the
+  // transcript and trips React #185 (cloudflare/agents#1361, upstream #522).
   const { messages, sendMessage, setMessages, clearHistory, status, error } =
-    useAgentChat({ agent });
+    useAgentChat({ agent, experimental_throttle: 50 });
 
   const [researchDraft] = useState(() =>
     readSamResearchDraft(projectId, sessionId),
