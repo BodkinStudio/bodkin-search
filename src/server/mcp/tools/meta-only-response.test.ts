@@ -124,6 +124,16 @@ function toolSpans(source: string): { exportName: string; start: number }[] {
   return spans;
 }
 
+/** Blanks string, template literal and comment contents with spaces, keeping
+ *  offsets, so a brace or the word structuredContent inside text can't fool
+ *  the brace matching below. */
+function blankStringsAndComments(source: string): string {
+  return source.replace(
+    /\/\/[^\n]*|\/\*[\s\S]*?\*\/|"(?:\\.|[^"\\\n])*"|'(?:\\.|[^'\\\n])*'|`(?:\\.|[^`\\])*`/g,
+    (match) => match.replace(/[^\n]/g, " "),
+  );
+}
+
 /** Offsets of `mcpResponse({...})` calls whose argument object has no
  *  top-level `structuredContent` key. Brace matching keeps a nested mention
  *  from masking a missing one. */
@@ -161,21 +171,26 @@ function metaOnlyResponseOffsets(source: string): number[] {
 }
 
 /** Tool exports that answer with meta but no structuredContent somewhere in
- *  their handler. */
-function toolsReturningMetaOnly(): string[] {
+ *  their handler, plus meta-only responses that sit outside any tool (a
+ *  file-level helper above the first export), which the test can't check. */
+function toolsReturningMetaOnly(): { names: string[]; unowned: string[] } {
   const names = new Set<string>();
+  const unowned: string[] = [];
   const files = readdirSync(TOOLS_DIR).filter(
     (file) => file.endsWith(".ts") && !file.endsWith(".test.ts"),
   );
   for (const file of files) {
-    const source = readFileSync(join(TOOLS_DIR, file), "utf8");
+    const source = blankStringsAndComments(
+      readFileSync(join(TOOLS_DIR, file), "utf8"),
+    );
     const spans = toolSpans(source);
     for (const offset of metaOnlyResponseOffsets(source)) {
       const owner = spans.filter((span) => span.start < offset).at(-1);
       if (owner) names.add(owner.exportName);
+      else unowned.push(`${file} at offset ${offset}`);
     }
   }
-  return sortBy([...names], identity());
+  return { names: sortBy([...names], identity()), unowned };
 }
 
 /**
@@ -192,8 +207,11 @@ function toolsReturningMetaOnly(): string[] {
  */
 describe("tools that answer with meta but no structured content", () => {
   it("declare an output schema that accepts a meta-only response", async () => {
-    const owners = toolsReturningMetaOnly();
+    const { names: owners, unowned } = toolsReturningMetaOnly();
     expect(owners.length).toBeGreaterThan(0);
+    // Move a meta-only helper response into its tool, or give it
+    // structuredContent, so its output schema can be checked here.
+    expect(unowned).toEqual([]);
 
     for (const exportName of owners) {
       const tool = toolExports[exportName];
