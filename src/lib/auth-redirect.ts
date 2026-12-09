@@ -81,7 +81,11 @@ export function getCurrentAuthRedirectFromHref(href: string) {
  * call it from event handlers, not during render (upstream #680).
  */
 export function toAuthCallbackURL(redirectTo: string) {
-  return new URL(redirectTo, window.location.origin).toString();
+  // Normalize here too, so the result is same-origin whatever the caller passed.
+  return new URL(
+    normalizeAuthRedirect(redirectTo),
+    window.location.origin,
+  ).toString();
 }
 
 export function getSignInSearch(redirectTo: string) {
