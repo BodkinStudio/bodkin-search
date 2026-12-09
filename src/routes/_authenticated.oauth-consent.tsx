@@ -25,6 +25,7 @@ function OAuthConsentPage() {
   const { data: session } = useSession();
   const [isSubmitting, setIsSubmitting] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const [appRedirectUrl, setAppRedirectUrl] = useState<string | null>(null);
 
   const userEmail = session?.user?.email ?? null;
 
@@ -62,6 +63,13 @@ function OAuthConsentPage() {
 
     if (data.redirectTo) {
       window.location.assign(data.redirectTo);
+      // An app link like claude:// hands off to the desktop app and leaves this
+      // page in place, so offer a link in case the handoff was missed
+      // (upstream #1060).
+      // Never render a script-capable scheme as a link.
+      if (!/^(https?|javascript|data|vbscript):/i.test(data.redirectTo)) {
+        setAppRedirectUrl(data.redirectTo);
+      }
       return;
     }
 
@@ -120,24 +128,35 @@ function OAuthConsentPage() {
         </div>
       ) : null}
 
-      <div className="mt-8 flex gap-2">
-        <button
-          type="button"
-          className="btn btn-ghost flex-1"
-          disabled={isSubmitting}
-          onClick={() => void respond(false)}
-        >
-          Cancel
-        </button>
-        <button
-          type="button"
-          className="btn btn-primary flex-1"
-          disabled={isSubmitting}
-          onClick={() => void respond(true)}
-        >
-          {isSubmitting ? "Authorizing..." : "Authorize"}
-        </button>
-      </div>
+      {appRedirectUrl ? (
+        <div className="mt-8 text-center">
+          <p className="text-sm text-base-content/70">
+            Opening your app... Didn&apos;t open?
+          </p>
+          <a href={appRedirectUrl} className="btn btn-primary mt-3 w-full">
+            Open app
+          </a>
+        </div>
+      ) : (
+        <div className="mt-8 flex gap-2">
+          <button
+            type="button"
+            className="btn btn-ghost flex-1"
+            disabled={isSubmitting}
+            onClick={() => void respond(false)}
+          >
+            Cancel
+          </button>
+          <button
+            type="button"
+            className="btn btn-primary flex-1"
+            disabled={isSubmitting}
+            onClick={() => void respond(true)}
+          >
+            {isSubmitting ? "Authorizing..." : "Authorize"}
+          </button>
+        </div>
+      )}
 
       <p className="mt-6 text-center text-xs text-base-content/50">
         You can revoke access at any time in Settings.
