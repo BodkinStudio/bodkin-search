@@ -10,6 +10,7 @@ import {
 import { openRouterCostUsd } from "@/server/lib/chatAgent";
 import { AppError } from "@/server/lib/errors";
 import { getChatAgentModel } from "@/server/lib/openrouter";
+import { retryInvalidOutput } from "@/server/lib/structuredOutput";
 import {
   getRequiredEnvValue,
   isHostedServerAuthMode,
@@ -232,15 +233,17 @@ async function generateWithConfiguredModel(input: {
       alternatives: z.array(optionSchema).min(1).max(3),
     });
   const model = await getChatAgentModel();
-  const result = await generateObject({
-    model,
-    schema: responseSchema,
-    prompt: input.prompt,
-    temperature: 0,
-    maxOutputTokens: 6_000,
-    maxRetries: 0,
-    abortSignal: AbortSignal.timeout(120_000),
-  });
+  const result = await retryInvalidOutput(120_000, (abortSignal) =>
+    generateObject({
+      model,
+      schema: responseSchema,
+      prompt: input.prompt,
+      temperature: 0,
+      maxOutputTokens: 6_000,
+      maxRetries: 0,
+      abortSignal,
+    }),
+  );
   await input.onUsage(result.providerMetadata);
   const selected = result.object.priority;
   const sources = input.evidence.filter((item) =>
