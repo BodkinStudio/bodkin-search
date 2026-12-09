@@ -35,7 +35,7 @@ const PROMPT_RESPONSE_TTL_SECONDS = 7 * 24 * 60 * 60;
 
 /**
  * Hard cap on response length. Set to the DataForSEO per-call maximum because
- * reasoning models (gpt-5, gemini-2.5-pro) count hidden chain-of-thought
+ * reasoning models (gpt-5.x, gemini) count hidden chain-of-thought
  * tokens against this budget — at 1024 ChatGPT regularly burns the whole
  * budget on reasoning and returns a near-empty visible message.
  */
@@ -119,7 +119,7 @@ async function runModel(
     webSearch: args.input.webSearch,
     webSearchCountryCode: args.input.webSearchCountryCode ?? null,
     // Bumped when prompt/payload shape changes — busts stale cache entries.
-    systemPromptV: 5,
+    systemPromptV: 6,
   });
 
   const cached = promptExplorerModelResultSchema.safeParse(
@@ -164,12 +164,14 @@ async function runModel(
 }
 
 // Each value must be a member of ACCEPTED_LLM_MODEL_NAMES in dataforseo/ai.ts,
-// which mirrors DataForSEO's llm_responses/models catalog. DataForSEO dropped
-// the Claude Sonnet 4.0 family, so we target the 4.5 alias (latest dated 4.5).
+// which mirrors DataForSEO's llm_responses/models catalog. Pinned to the models
+// upstream OpenSEO verified live on 2026-10-07: gemini-2.5-pro fails every call
+// with 50301 "rate_limit_exceeded", and claude-sonnet-5-5 is listed but fails
+// with 50000 "Internal Error" while claude-sonnet-5 answers.
 const MODEL_NAMES: Record<PromptExplorerModel, string> = {
-  chat_gpt: "gpt-5",
-  claude: "claude-sonnet-4-5",
-  gemini: "gemini-2.5-pro",
+  chat_gpt: "gpt-5.6-luna",
+  claude: "claude-sonnet-5",
+  gemini: "gemini-3.5-flash",
   perplexity: "sonar-reasoning-pro",
 };
 

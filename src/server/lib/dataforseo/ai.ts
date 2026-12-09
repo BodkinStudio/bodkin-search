@@ -265,7 +265,7 @@ type LlmResponseModelSlug = "chat_gpt" | "claude" | "gemini" | "perplexity";
 
 /**
  * Accepted `model_name` values per slug, mirroring DataForSEO's
- * `/ai_optimization/{model}/llm_responses/models` catalog (verified 2026-06-30).
+ * `/ai_optimization/{model}/llm_responses/models` catalog (upstream OpenSEO verified 2026-10-07).
  * We validate against this before dispatching because DataForSEO BILLS a task
  * that fails with `Invalid Field: 'model_name'` — a stale or mistyped model name
  * would otherwise pay for a guaranteed-rejected call. DataForSEO resolves a
@@ -275,9 +275,13 @@ const ACCEPTED_LLM_MODEL_NAMES: Record<
   LlmResponseModelSlug,
   ReadonlySet<string>
 > = {
-  chat_gpt: new Set(["gpt-5"]),
-  claude: new Set(["claude-sonnet-4-5", "claude-sonnet-4-6"]),
-  gemini: new Set(["gemini-2.5-pro"]),
+  chat_gpt: new Set(["gpt-5.6-luna", "gpt-5.5", "gpt-5"]),
+  claude: new Set([
+    "claude-sonnet-5",
+    "claude-sonnet-4-6",
+    "claude-sonnet-4-5",
+  ]),
+  gemini: new Set(["gemini-3.5-flash"]),
   perplexity: new Set(["sonar-reasoning-pro", "sonar-pro", "sonar"]),
 };
 
