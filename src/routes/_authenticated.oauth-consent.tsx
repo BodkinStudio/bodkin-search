@@ -21,10 +21,19 @@ const SCOPES = [
   },
 ];
 
+const BLOCKED_REDIRECT_PROTOCOLS = new Set([
+  "javascript:",
+  "data:",
+  "vbscript:",
+  "blob:",
+  "file:",
+]);
+
 function OAuthConsentPage() {
   const { data: session } = useSession();
   const [isSubmitting, setIsSubmitting] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const [appRedirectUrl, setAppRedirectUrl] = useState<string | null>(null);
 
   const userEmail = session?.user?.email ?? null;
 
@@ -61,7 +70,29 @@ function OAuthConsentPage() {
     }
 
     if (data.redirectTo) {
-      window.location.assign(data.redirectTo);
+      // Parse once so leading whitespace or odd casing can't slip a
+      // script-capable scheme past the check. The OAuth provider validates
+      // redirect schemes too; this keeps the page safe on its own.
+      let target: URL;
+      try {
+        target = new URL(data.redirectTo, window.location.origin);
+      } catch {
+        setError("Authorization returned an invalid redirect URL.");
+        setIsSubmitting(false);
+        return;
+      }
+      if (BLOCKED_REDIRECT_PROTOCOLS.has(target.protocol)) {
+        setError("Authorization returned a redirect this page won't open.");
+        setIsSubmitting(false);
+        return;
+      }
+      window.location.assign(target.href);
+      // An app link like claude:// hands off to the desktop app and leaves this
+      // page in place, so offer a link in case the handoff was missed
+      // (upstream #1060).
+      if (target.protocol !== "http:" && target.protocol !== "https:") {
+        setAppRedirectUrl(target.href);
+      }
       return;
     }
 
@@ -120,24 +151,35 @@ function OAuthConsentPage() {
         </div>
       ) : null}
 
-      <div className="mt-8 flex gap-2">
-        <button
-          type="button"
-          className="btn btn-ghost flex-1"
-          disabled={isSubmitting}
-          onClick={() => void respond(false)}
-        >
-          Cancel
-        </button>
-        <button
-          type="button"
-          className="btn btn-primary flex-1"
-          disabled={isSubmitting}
-          onClick={() => void respond(true)}
-        >
-          {isSubmitting ? "Authorizing..." : "Authorize"}
-        </button>
-      </div>
+      {appRedirectUrl ? (
+        <div className="mt-8 text-center">
+          <p className="text-sm text-base-content/70">
+            Opening your app... Didn&apos;t open?
+          </p>
+          <a href={appRedirectUrl} className="btn btn-primary mt-3 w-full">
+            Open app
+          </a>
+        </div>
+      ) : (
+        <div className="mt-8 flex gap-2">
+          <button
+            type="button"
+            className="btn btn-ghost flex-1"
+            disabled={isSubmitting}
+            onClick={() => void respond(false)}
+          >
+            Cancel
+          </button>
+          <button
+            type="button"
+            className="btn btn-primary flex-1"
+            disabled={isSubmitting}
+            onClick={() => void respond(true)}
+          >
+            {isSubmitting ? "Authorizing..." : "Authorize"}
+          </button>
+        </div>
+      )}
 
       <p className="mt-6 text-center text-xs text-base-content/50">
         You can revoke access at any time in Settings.

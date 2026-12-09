@@ -73,6 +73,21 @@ export function getCurrentAuthRedirectFromHref(href: string) {
   return normalizeAuthRedirect(`${url.pathname}${url.search}${url.hash}`);
 }
 
+/**
+ * Better Auth only accepts a relative callbackURL made of a narrow character
+ * set, so a redirect like an MCP authorize URL (`redirect_uri=http://...`) or
+ * one with a `#hash` fails as "Invalid callbackURL". An absolute same-origin
+ * URL is checked against trustedOrigins by origin alone. Reads `window`, so
+ * call it from event handlers, not during render (upstream #680).
+ */
+export function toAuthCallbackURL(redirectTo: string) {
+  // Normalize here too, so the result is same-origin whatever the caller passed.
+  return new URL(
+    normalizeAuthRedirect(redirectTo),
+    window.location.origin,
+  ).toString();
+}
+
 export function getSignInSearch(redirectTo: string) {
   return redirectTo === "/" ? {} : { redirect: redirectTo };
 }

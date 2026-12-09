@@ -72,7 +72,9 @@ export const runSiteAuditTool = {
     inputSchema: runInputSchema,
     outputSchema: z
       .object({
-        auditId: z.string(),
+        // Expected refusals (account audit capacity, too many running) start
+        // no audit, so they have no id.
+        auditId: z.string().optional(),
         ...optionalMetaOutputSchema,
       })
       .passthrough(),
@@ -102,12 +104,16 @@ export const runSiteAuditTool = {
         limitTier,
       }));
     } catch (error) {
-      if (
-        error instanceof AppError &&
-        error.code === "AUDIT_CAPACITY_REACHED"
-      ) {
+      // Expected refusals become readable answers instead of protocol errors.
+      const refusalText =
+        error instanceof AppError && error.code === "AUDIT_CAPACITY_REACHED"
+          ? "Audit capacity reached for this account. Deleting an audit frees capacity but permanently removes its results, so confirm with the user which old audit to delete in the dashboard, then try again."
+          : error instanceof AppError && error.code === "AUDIT_ALREADY_RUNNING"
+            ? "This account is at its limit of concurrently running audits. Poll get_audit_status until one finishes, then try again."
+            : null;
+      if (refusalText) {
         return mcpResponse({
-          text: "Audit capacity reached for this account — delete old audits in the dashboard to free capacity, then try again.",
+          text: refusalText,
           meta: buildProjectMeta(
             context,
             args.projectId,

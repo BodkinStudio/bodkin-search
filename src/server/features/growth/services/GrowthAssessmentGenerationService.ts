@@ -11,6 +11,10 @@ import { openRouterCostUsd } from "@/server/lib/chatAgent";
 import { AppError } from "@/server/lib/errors";
 import { getChatAgentModel } from "@/server/lib/openrouter";
 import {
+  reportEveryResponse,
+  retryInvalidOutput,
+} from "@/server/lib/structuredOutput";
+import {
   getRequiredEnvValue,
   isHostedServerAuthMode,
 } from "@/server/lib/runtime-env";
@@ -232,33 +236,36 @@ async function generateWithConfiguredModel(input: {
       alternatives: z.array(optionSchema).min(1).max(3),
     });
   const model = await getChatAgentModel();
-  const result = await generateObject({
-    model,
-    schema: responseSchema,
-    prompt: input.prompt,
-    temperature: 0,
-    maxOutputTokens: 6_000,
-    maxRetries: 0,
-    abortSignal: AbortSignal.timeout(120_000),
-  });
-  await input.onUsage(result.providerMetadata);
+  const result = await retryInvalidOutput(120_000, (abortSignal) =>
+    generateObject({
+      model: reportEveryResponse(model, input.onUsage),
+      schema: responseSchema,
+      prompt: input.prompt,
+      temperature: 0,
+      maxOutputTokens: 6_000,
+      maxRetries: 0,
+      abortSignal,
+    }),
+  );
   const selected = result.object.priority;
   const sources = input.evidence.filter((item) =>
     selected.citationIds.includes(item.id),
   );
-  const brief = await writeGrowthAssessmentBrief({
-    subject: selected.evidenceSubject,
-    kind: selected.kind,
-    objective: result.object.objective,
-    audience: result.object.audience,
-    evidence: sources.map(({ fact, date, scope, pageUrl }) => ({
-      fact,
-      date,
-      scope,
-      pageUrl,
-    })),
-  });
-  await input.onUsage(brief.providerMetadata);
+  const brief = await writeGrowthAssessmentBrief(
+    {
+      subject: selected.evidenceSubject,
+      kind: selected.kind,
+      objective: result.object.objective,
+      audience: result.object.audience,
+      evidence: sources.map(({ fact, date, scope, pageUrl }) => ({
+        fact,
+        date,
+        scope,
+        pageUrl,
+      })),
+    },
+    input.onUsage,
+  );
   const { successMeasure, comparisonRationale, ...taskBrief } = brief.object;
   return {
     object: {

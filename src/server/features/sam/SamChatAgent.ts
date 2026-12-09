@@ -1,7 +1,9 @@
 import { Think } from "@cloudflare/think";
 import type {
   ChatErrorContext,
+  ChatRecoveryOptions,
   ChatResponseResult,
+  SaveMessagesResult,
   Session,
   StepContext,
   ToolCallResultContext,
@@ -378,6 +380,33 @@ export class SamChatAgent extends Think {
       message: error instanceof Error ? error.message : "Unknown chat error",
     });
     return error;
+  }
+
+  // Think's chat recovery re-runs an interrupted turn: after a Durable Object
+  // reset it wakes, reads the incident, and calls the model again. When the
+  // reset was a memory-limit kill, every re-run dies at the same point, and the
+  // bookkeeping that bounds the retry budget dies with it (upstream OpenSEO saw
+  // one incident reach attempt 44 of 10). Each attempt is a full OpenRouter
+  // call that never reaches onChatResponse, so none of it is metered. Keep the
+  // partial reply and the terminal banner, but never re-run inference
+  // automatically; the user resends instead. Ported from upstream #569.
+  override async onChatRecovery(): Promise<ChatRecoveryOptions> {
+    return { persist: true, continue: false };
+  }
+
+  // Recovery continuations already queued as alarms before this deploy still
+  // fire, and would each make one more model call. Skip them without touching
+  // the model; every other trigger passes through untouched.
+  protected override async continueLastTurn(
+    ...args: Parameters<Think["continueLastTurn"]>
+  ): Promise<SaveMessagesResult> {
+    if (args[1]?.trigger === "recovery-continue") {
+      console.warn("[sam] skipped queued recovery continuation", {
+        name: this.name,
+      });
+      return { requestId: crypto.randomUUID(), status: "skipped" };
+    }
+    return super.continueLastTurn(...args);
   }
 
   // POST .../rewind {messageId}: delete that message and everything after it on

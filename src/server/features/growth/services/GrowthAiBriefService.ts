@@ -9,6 +9,10 @@ import { openRouterCostUsd } from "@/server/lib/chatAgent";
 import { AppError } from "@/server/lib/errors";
 import { getChatAgentModel } from "@/server/lib/openrouter";
 import {
+  reportEveryResponse,
+  retryInvalidOutput,
+} from "@/server/lib/structuredOutput";
+import {
   getRequiredEnvValue,
   isHostedServerAuthMode,
 } from "@/server/lib/runtime-env";
@@ -70,7 +74,10 @@ type Dependencies = {
   getInvestigation: typeof GrowthInvestigationsService.getInvestigation;
   getProjectContext: typeof getProjectContext;
   readPage: (url: string) => Promise<PageRead>;
-  generate: (input: { prompt: string }) => Promise<{
+  generate: (input: {
+    prompt: string;
+    onUsage: (providerMetadata: unknown) => Promise<void>;
+  }) => Promise<{
     object: ModelBrief;
     providerMetadata: unknown;
     modelId: string;
@@ -84,16 +91,21 @@ type Dependencies = {
   now: () => string;
 };
 
-async function generateWithConfiguredModel(input: { prompt: string }) {
+async function generateWithConfiguredModel(input: {
+  prompt: string;
+  onUsage: (providerMetadata: unknown) => Promise<void>;
+}) {
   const model = await getChatAgentModel();
-  const result = await generateObject({
-    model,
-    schema: modelBriefSchema,
-    prompt: input.prompt,
-    maxOutputTokens: 2_000,
-    maxRetries: 0,
-    abortSignal: AbortSignal.timeout(30_000),
-  });
+  const result = await retryInvalidOutput(30_000, (abortSignal) =>
+    generateObject({
+      model: reportEveryResponse(model, input.onUsage),
+      schema: modelBriefSchema,
+      prompt: input.prompt,
+      maxOutputTokens: 2_000,
+      maxRetries: 0,
+      abortSignal,
+    }),
+  );
   return {
     object: result.object,
     providerMetadata: result.providerMetadata,
@@ -364,7 +376,29 @@ async function generateGrowthAiBriefOnce(
   const billing = hosted
     ? await deps.assertCredits(input.organizationId)
     : null;
+  let usageReported = false;
+  async function reportUsage(providerMetadata: unknown) {
+    usageReported = true;
+    if (!billing) return;
+    await deps.meter({
+      customer: {
+        userId: input.userId,
+        userEmail: input.userEmail,
+        organizationId: input.organizationId,
+        projectId: input.projectId,
+      },
+      customerId: input.organizationId,
+      creditFeature: "agent",
+      costUsd: openRouterCostUsd(providerMetadata),
+      monthlyRemaining: billing.monthlyRemaining,
+      properties: {
+        provider: "openrouter",
+        product_surface: "growth_ai_brief",
+      },
+    });
+  }
   const generated = await deps.generate({
+    onUsage: reportUsage,
     prompt: [
       "Create a concise Growth AI draft for human review. Do not claim causality. ",
       "Every observation and hypothesis must cite only availableCitationIds. ",
@@ -385,24 +419,8 @@ async function generateGrowthAiBriefOnce(
       JSON.stringify(prompt.input),
     ].join("\n\n"),
   });
-  if (billing) {
-    await deps.meter({
-      customer: {
-        userId: input.userId,
-        userEmail: input.userEmail,
-        organizationId: input.organizationId,
-        projectId: input.projectId,
-      },
-      customerId: input.organizationId,
-      creditFeature: "agent",
-      costUsd: openRouterCostUsd(generated.providerMetadata),
-      monthlyRemaining: billing.monthlyRemaining,
-      properties: {
-        provider: "openrouter",
-        product_surface: "growth_ai_brief",
-      },
-    });
-  }
+  // Injected generators may not report per response; meter their result.
+  if (!usageReported) await reportUsage(generated.providerMetadata);
   assertCitations(generated.object, prompt.citations);
 
   const currentBusinessContext =

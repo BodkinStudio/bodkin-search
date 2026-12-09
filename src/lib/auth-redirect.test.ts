@@ -1,4 +1,4 @@
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import {
   getAuthRedirectFromSearch,
   getCurrentAuthRedirectFromHref,
@@ -7,6 +7,7 @@ import {
   getSignInHref,
   getVerifyEmailSearch,
   normalizeAuthRedirect,
+  toAuthCallbackURL,
 } from "./auth-redirect";
 
 const oauthSearch = new URLSearchParams({
@@ -105,5 +106,17 @@ describe("auth redirect helpers", () => {
     expect(getAuthRedirectFromSearch(oauthSearch, "/app")).toBe(
       `/api/auth/oauth2/authorize?${oauthSearch}`,
     );
+  });
+});
+
+describe("toAuthCallbackURL", () => {
+  it("keeps an MCP authorize redirect on this origin and refuses others", () => {
+    vi.stubGlobal("window", { location: { origin: "https://app.test" } });
+    const authorize = `/api/auth/oauth2/authorize?redirect_uri=${encodeURIComponent("http://127.0.0.1:3000/cb")}`;
+
+    expect(toAuthCallbackURL(authorize)).toBe(`https://app.test${authorize}`);
+    expect(toAuthCallbackURL("https://evil.test/x")).toBe("https://app.test/");
+    expect(toAuthCallbackURL("//evil.test/x")).toBe("https://app.test/");
+    vi.unstubAllGlobals();
   });
 });
