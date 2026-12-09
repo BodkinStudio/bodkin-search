@@ -283,8 +283,10 @@ export async function readSite(
     return { pages: [], blocked: true };
   }
   const site = await readPages(discovered.urls, maxPages);
-  const root = new URL(discovered.urls[0]);
-  if (!site.blocked || root.hostname.startsWith("www.")) return site;
+  const [rootUrl] = discovered.urls;
+  if (!site.blocked || !rootUrl) return site;
+  const root = new URL(rootUrl);
+  if (root.hostname.startsWith("www.")) return site;
   // Some sites only serve their www host (for example the bare domain has no
   // TLS certificate), so retry there before giving up (upstream #907).
   root.hostname = `www.${root.hostname}`;

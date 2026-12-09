@@ -231,6 +231,14 @@ describe("readSite", () => {
     ]);
   });
 
+  it("reports blocked instead of throwing when no pages are allowed", async () => {
+    stubSite({});
+
+    const result = await readSite("example.com", 0);
+
+    expect(result.blocked).toBe(true);
+  });
+
   it("does not retry an unreadable IP address on www", async () => {
     stubSite({ "https://93.184.216.34/": null });
 
