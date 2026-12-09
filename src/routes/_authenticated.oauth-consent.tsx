@@ -21,6 +21,14 @@ const SCOPES = [
   },
 ];
 
+const BLOCKED_REDIRECT_PROTOCOLS = new Set([
+  "javascript:",
+  "data:",
+  "vbscript:",
+  "blob:",
+  "file:",
+]);
+
 function OAuthConsentPage() {
   const { data: session } = useSession();
   const [isSubmitting, setIsSubmitting] = useState(false);
@@ -62,13 +70,28 @@ function OAuthConsentPage() {
     }
 
     if (data.redirectTo) {
-      window.location.assign(data.redirectTo);
+      // Parse once so leading whitespace or odd casing can't slip a
+      // script-capable scheme past the check. The OAuth provider validates
+      // redirect schemes too; this keeps the page safe on its own.
+      let target: URL;
+      try {
+        target = new URL(data.redirectTo, window.location.origin);
+      } catch {
+        setError("Authorization returned an invalid redirect URL.");
+        setIsSubmitting(false);
+        return;
+      }
+      if (BLOCKED_REDIRECT_PROTOCOLS.has(target.protocol)) {
+        setError("Authorization returned a redirect this page won't open.");
+        setIsSubmitting(false);
+        return;
+      }
+      window.location.assign(target.href);
       // An app link like claude:// hands off to the desktop app and leaves this
       // page in place, so offer a link in case the handoff was missed
       // (upstream #1060).
-      // Never render a script-capable scheme as a link.
-      if (!/^(https?|javascript|data|vbscript):/i.test(data.redirectTo)) {
-        setAppRedirectUrl(data.redirectTo);
+      if (target.protocol !== "http:" && target.protocol !== "https:") {
+        setAppRedirectUrl(target.href);
       }
       return;
     }
